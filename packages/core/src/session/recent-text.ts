@@ -47,7 +47,8 @@ export const messageToText = (message: SessionMessage.Info | SessionStored.User)
           const input = typeof part.state.input === "string" ? part.state.input : JSON.stringify(part.state.input)
           const call = `[Assistant tool call]: ${part.name}(${input})`
           if (part.state.status === "completed") {
-            return [call, `[Tool result]: ${truncateToolOutput(serializeToolContent(part.state.content))}`]
+            const output = serializeToolContent(part.state.content)
+            return [call, `[Tool result]: ${truncateToolOutput(output, part.state.metadata)}`]
           }
           if (part.state.status === "error") return [call, `[Tool error]: ${part.state.error.message}`]
           return [call]
@@ -69,19 +70,19 @@ export const messageToText = (message: SessionMessage.Info | SessionStored.User)
   }
 }
 
-export const truncateToolOutput = (value: string) => {
+export const truncateToolOutput = (value: string, metadata?: SessionMessage.ToolStateCompleted["metadata"]) => {
   if (value.length <= TOOL_OUTPUT_MAX_CHARS) return value
 
-  // Count code points so a surrogate pair is never split.
-  let end = 0
-  let kept = 0
-  for (const char of value) {
-    if (kept === TOOL_OUTPUT_MAX_CHARS) break
-    end += char.length
-    kept++
-  }
-  if (end === value.length) return value
-  return `${value.slice(0, end)}\n[truncated]`
+  // Each half needs at most two UTF-16 units per code point. Avoid expanding the omitted middle.
+  const half = TOOL_OUTPUT_MAX_CHARS / 2
+  const head = Array.from(value.slice(0, TOOL_OUTPUT_MAX_CHARS)).slice(0, half).join("")
+  const tail = Array.from(value.slice(-TOOL_OUTPUT_MAX_CHARS)).slice(-half).join("")
+  if (head.length + tail.length >= value.length) return value
+
+  const outputPath = metadata?.outputPath
+  const saved = typeof outputPath === "string" && outputPath && !head.includes(outputPath) && !tail.includes(outputPath)
+  const marker = saved ? `[truncated; full output saved to ${outputPath}]` : "[truncated]"
+  return `${head}\n${marker}\n${tail}`
 }
 
 export const serializeToolContent = (content: ReadonlyArray<SessionMessage.ToolStateCompleted["content"][number]>) =>

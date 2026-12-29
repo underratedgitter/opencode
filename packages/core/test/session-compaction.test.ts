@@ -140,17 +140,21 @@ it.effect("compaction describes tool media without embedding base64", () =>
   }),
 )
 
-it.effect("compaction truncation does not split surrogate pairs", () =>
+it.effect("compaction keeps both ends of tool output and the saved path without splitting surrogate pairs", () =>
   Effect.gen(function* () {
-    const prefix = "a".repeat(1_249)
-    const split = yield* recentWithToolOutput(Session.ID.make("ses_truncate_split"), [
-      { type: "text", text: `${prefix}😀suffix` },
-    ])
+    const prefix = "a".repeat(624)
+    const suffix = "b".repeat(624)
+    const outputPath = "/tmp/tool-output/tool_123"
+    const split = yield* recentWithToolOutput(
+      Session.ID.make("ses_truncate_split"),
+      [{ type: "text", text: `${prefix}😀omitted😀${suffix}` }],
+      { outputPath },
+    )
     const whole = yield* recentWithToolOutput(Session.ID.make("ses_truncate_whole"), [
       { type: "text", text: "😀".repeat(1_250) },
     ])
 
-    expect(split).toEndWith(`[Tool result]: ${prefix}😀\n[truncated]`)
+    expect(split).toEndWith(`[Tool result]: ${prefix}😀\n[truncated; full output saved to ${outputPath}]\n😀${suffix}`)
     expect(whole).toEndWith(`[Tool result]: ${"😀".repeat(1_250)}`)
   }),
 )
@@ -626,7 +630,11 @@ const storeMessages = (sessionID: Session.ID, messages: readonly SessionMessage.
   })
 
 /** The recent text a manual compaction keeps when the latest exchange is one tool call with this output. */
-const recentWithToolOutput = (id: Session.ID, content: SessionMessage.ToolStateCompleted["content"]) =>
+const recentWithToolOutput = (
+  id: Session.ID,
+  content: SessionMessage.ToolStateCompleted["content"],
+  metadata?: SessionMessage.ToolStateCompleted["metadata"],
+) =>
   Effect.gen(function* () {
     const session = yield* insertSession(id)
     const user = (text: string) =>
@@ -646,7 +654,7 @@ const recentWithToolOutput = (id: Session.ID, content: SessionMessage.ToolStateC
           type: "tool",
           id: "call_read",
           name: "read",
-          state: { status: "completed", input: {}, content },
+          state: { status: "completed", input: {}, content, ...(metadata && { metadata }) },
           time: { created: 0 },
         },
       ],
